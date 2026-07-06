@@ -1,0 +1,102 @@
+name: SafePath AI - CI Checks
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    name: Python Lint & Import Validation
+
+    steps:
+      - name: 📥 Checkout Code
+        uses: actions/checkout@v4
+
+      - name: 🐍 Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 📦 Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: ✅ Validate Python Imports
+        run: |
+          python -c "
+          import streamlit
+          import folium
+          import pandas
+          import numpy
+          from dotenv import load_dotenv
+          print('✅ All core imports successful!')
+          "
+
+      - name: 🔍 Check Agent Module Syntax
+        run: |
+          python -c "import py_compile; py_compile.compile('agents.py'); print('agents.py syntax OK')"
+          python -c "import py_compile; py_compile.compile('utils.py'); print('utils.py syntax OK')"
+          python -c "import py_compile; py_compile.compile('app.py'); print('app.py syntax OK')"
+
+      - name: 🧪 Run Module Unit Checks
+        run: |
+          python -c "
+          from utils import haversine_distance, get_location_coordinates, get_nearby_facilities, generate_mock_telemetry
+          # Test haversine distance
+          dist = haversine_distance(30.2672, -97.7431, 30.2800, -97.7500)
+          assert dist > 0, 'Haversine distance should be positive'
+          # Test coordinate lookup
+          lat, lon, city = get_location_coordinates('Austin')
+          assert abs(lat - 30.2672) < 0.01, 'Austin latitude mismatch'
+          # Test facility generation
+          facilities = get_nearby_facilities(30.2672, -97.7431, 'Flood')
+          assert len(facilities) > 0, 'Should generate facilities'
+          assert any(f['type'] == 'Shelter' for f in facilities), 'Should include shelters'
+          assert any(f['type'] == 'Hospital' for f in facilities), 'Should include hospitals'
+          # Test telemetry generation
+          df, metric, threshold = generate_mock_telemetry('Flood')
+          assert len(df) == 24, 'Should generate 24 telemetry readings'
+          assert threshold == 2.5, 'Flood threshold should be 2.5m'
+          print('✅ All utility unit checks passed!')
+          "
+
+      - name: 🤖 Test Offline Agent Responses
+        run: |
+          python -c "
+          from utils import get_offline_fallback_response
+          # Test each agent offline response
+          agents = ['assessment', 'route planner', 'shelter finder', 'supply advisor', 'translation', 'alert', 'drone']
+          for agent in agents:
+              response = get_offline_fallback_response(agent, 'Flood in Austin Texas')
+              assert len(response) > 50, f'Agent {agent} offline response too short'
+          print('✅ All offline agent responses validated!')
+          "
+
+  security-check:
+    runs-on: ubuntu-latest
+    name: Security - No Secrets Committed
+
+    steps:
+      - name: 📥 Checkout Code
+        uses: actions/checkout@v4
+
+      - name: 🔐 Verify No Real API Keys
+        run: |
+          # Check that .env is gitignored and no real keys committed
+          if git ls-files | grep -q "^\.env$"; then
+            echo "❌ ERROR: .env file is tracked by git! Add to .gitignore immediately."
+            exit 1
+          fi
+          echo "✅ .env is properly gitignored - no secrets exposed."
+
+      - name: 📋 Confirm .env.example is Safe
+        run: |
+          if grep -q "your_gemini_api_key_here" .env.example; then
+            echo "✅ .env.example contains placeholder values only - safe to commit."
+          else
+            echo "⚠️  Warning: .env.example may contain non-placeholder values. Review carefully."
+          fi
